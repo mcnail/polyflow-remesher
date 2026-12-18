@@ -43,31 +43,40 @@ def count_flipped_edges(me):
     return int(((count == 2) & (forward != 1)).sum())
 
 
-def prepare_mesh(obj, depsgraph, fix_normals, mirror_x):
-    """Return (temporary mesh in local space, number of flipped edges repaired)."""
+def mirror_axes(s):
+    """Indices of the axes to mirror; empty when mirroring is off."""
+    return [a for a in range(3) if s.mirror and s.mirror_axes[a]]
+
+
+def prepare_mesh(obj, depsgraph, fix_normals, axes):
+    """Return (temporary mesh in local space, number of flipped edges repaired).
+
+    Only the positive side of every mirrored axis is kept.
+    """
     me = bpy.data.meshes.new_from_object(
         obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
     try:
         if not me.polygons:
             raise LinkError(tr("no_faces"))
         flipped = count_flipped_edges(me) if fix_normals else 0
-        if flipped or mirror_x:
+        if flipped or axes:
             bm = bmesh.new()
             bm.from_mesh(me)
             if flipped:
                 bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-            if mirror_x:
+            tol = 1e-5 * max(abs(c) for v in bm.verts for c in v.co) if axes else 0
+            for axis in axes:
                 # Vertices almost on the plane would leave sliver faces behind.
-                tol = 1e-5 * max(abs(c) for v in bm.verts for c in v.co)
                 for v in bm.verts:
-                    if abs(v.co.x) < tol:
-                        v.co.x = 0.0
+                    if abs(v.co[axis]) < tol:
+                        v.co[axis] = 0.0
                 bmesh.ops.bisect_plane(
                     bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=tol,
-                    plane_co=(0, 0, 0), plane_no=(1, 0, 0), clear_inner=True)
+                    plane_co=(0, 0, 0), plane_no=[float(i == axis) for i in range(3)],
+                    clear_inner=True)
                 if not bm.faces:
                     bm.free()
-                    raise LinkError(tr("no_side"))
+                    raise LinkError(tr("no_side", side=" ".join("+" + "XYZ"[a] for a in axes)))
             bm.to_mesh(me)
             bm.free()
         return me, flipped
@@ -137,7 +146,7 @@ def read_obj(path):
     return verts, faces
 
 
-def build_object(path, name, restore, src_matrix, collection, mirror_x, source=None):
+def build_object(path, name, restore, src_matrix, collection, axes, source=None):
     verts, faces = read_obj(path)
     if not faces:
         raise LinkError(tr("empty"))
@@ -153,14 +162,15 @@ def build_object(path, name, restore, src_matrix, collection, mirror_x, source=N
     me.update()
     if source:
         project(me, source)
-    if mirror_x:
-        snap_seam(me)
+    if axes:
+        snap_seam(me, axes, source)
     me.update()
     obj = bpy.data.objects.new(name, me)
     obj.matrix_world = matrix
     collection.objects.link(obj)
-    if mirror_x:
+    if axes:
         mod = obj.modifiers.new("Mirror", "MIRROR")
+        mod.use_axis = [a in axes for a in range(3)]
         mod.use_clip = True
         mod.merge_threshold = 1e-4 * max(obj.dimensions[:] or (1.0,))
     return obj
@@ -188,27 +198,85 @@ def project(me, source):
     me.update()
 
 
-def snap_seam(me):
-    """Put open-border vertices next to the mirror plane exactly on it."""
+def snap_seam(me, axes, source=None):
+    """Put open-border vertices next to the mirror planes exactly on them.
+
+    Where two planes meet, the border needs one vertex on both of them, or the
+    mirrored copies leave a hole there.
+    """
     lv, le, ev = _loop_arrays(me)
     count = np.bincount(le, minlength=len(ev))
     co = np.empty(len(me.vertices) * 3, np.float32)
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)
     length = float(np.median(np.linalg.norm(co[ev[:, 0]] - co[ev[:, 1]], axis=1)))
+    border = ev[count == 1].tolist()
     near = {}
-    for a, b in ev[count == 1].tolist():
+    for a, b in border:
         near.setdefault(a, []).append(b)
         near.setdefault(b, []).append(a)
-    on = {v for v in near if abs(co[v, 0]) < 0.75 * length}
+
+    def closest(v, choice=axes):
+        return min(choice, key=lambda a: abs(co[v, a]))
+
+    plane = {v: closest(v) for v in near if abs(co[v, closest(v)]) < 0.75 * length}
     # A notch of one or two vertices is a missing corner, not a real opening.
-    for v in set(near) - on:
-        chain = {v} | {n for n in near[v] if n not in on}
+    for v in set(near) - set(plane):
+        chain = {v} | {n for n in near[v] if n not in plane}
         ends = {n for c in chain for n in near[c]} - chain
-        if len(chain) <= 2 and ends <= on and all(abs(co[c, 0]) < 2 * length for c in chain):
-            on |= chain
-    co[list(on), 0] = 0.0
+        if len(chain) <= 2 and ends and all(n in plane for n in ends):
+            choice = {plane[n] for n in ends}
+            if all(abs(co[c, closest(c, choice)]) < 2 * length for c in chain):
+                plane.update({c: closest(c, choice) for c in chain})
+
+    # Close to where two planes meet, single vertices can pick the wrong one.
+    for v in plane:
+        sides = {plane.get(n) for n in near[v]}
+        if len(sides) == 1 and None not in sides:
+            other = sides.pop()
+            if abs(co[v, other]) < 0.75 * length:
+                plane[v] = other
+
+    on = {v: {a} for v, a in plane.items()}
+    split = []
+    for a, b in border:
+        if a not in plane or b not in plane or plane[a] == plane[b] \
+                or on[a] & on[b]:
+            continue
+        both = {plane[a], plane[b]}
+        dist, v = min((abs(co[a, plane[b]]), a), (abs(co[b, plane[a]]), b))
+        if dist < 0.75 * length:
+            on[v] |= both
+        else:
+            split.append((a, b, both))
+    for v, sides in on.items():
+        co[v, list(sides)] = 0.0
     me.vertices.foreach_set("co", co.ravel())
+    # A face with all corners on one plane would double up with its mirror image.
+    flat = [p.index for p in me.polygons
+            if set.intersection(*(on.get(v, set()) for v in p.vertices))]
+    if not split and not flat:
+        return
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    pairs = [(bm.verts[a], bm.verts[b], both) for a, b, both in split]
+    drop = [bm.faces[i] for i in flat]
+    for a, b, both in pairs:
+        _, new = bmesh.utils.edge_split(bm.edges.get((a, b)), a, 0.5)
+        for _ in range(8):  # walk along the line where the planes meet
+            for axis in both:
+                new.co[axis] = 0.0
+            ok, hit = source.closest_point_on_mesh(new.co)[:2] if source else (False, None)
+            if not ok or (hit - new.co).length > 2 * length:
+                break
+            new.co = hit
+        for axis in both:
+            new.co[axis] = 0.0
+    bmesh.ops.delete(bm, geom=drop, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
 
 
 # ---------------------------------------------------------------- guides
@@ -289,21 +357,21 @@ def resample(points, step):
     return out
 
 
-def project_guides(guides, obj, depsgraph, restore, spacing, mirror_x):
+def project_guides(guides, obj, depsgraph, restore, spacing, axes):
     """Snap guides to the surface and convert them to engine space.
 
     Parts far from the surface are dropped; with mirroring every part is folded
-    onto the +X side and cut where it crosses the plane.
+    onto the positive side and cut where it crosses a mirror plane.
     """
     ev = obj.evaluated_get(depsgraph)
     world, local = obj.matrix_world, obj.matrix_world.inverted()
     to_engine = restore.inverted()
     unit = restore.to_scale()[0]          # world length of one engine unit
     reach = 0.08 * unit
-    scale_x = world.to_3x3().col[0].length
+    scale = [c.length for c in world.to_3x3().col]
     lines = []
     for is_edge, pts in guides:
-        run, side = [], 0
+        run, side = [], None
         def flush():
             if len(run) > 1:
                 lines.append((is_edge, smooth(run)))
@@ -314,14 +382,14 @@ def project_guides(guides, obj, depsgraph, restore, spacing, mirror_x):
             if not ok or (world @ hit - p).length > reach:
                 flush()
                 continue
-            if mirror_x:
-                now = -1 if hit.x < 0 else 1
-                if side and now != side:
+            if axes:
+                now = [hit[a] < 0 for a in axes]
+                if side is not None and now != side:
                     flush()
                 side = now
-                hit = Vector((abs(hit.x), hit.y, hit.z))
-                # The centre line wins next to the plane, or the seam opens up.
-                if hit.x * scale_x < spacing * unit:
+                hit = Vector([abs(c) if a in axes else c for a, c in enumerate(hit)])
+                # The centre line wins next to a plane, or the seam opens up.
+                if any(hit[a] * scale[a] < spacing * unit for a in axes):
                     flush()
                     continue
             e = to_engine @ (world @ hit)
@@ -362,13 +430,13 @@ class Job:
         if abs(self.matrix.determinant()) < 1e-12:
             raise LinkError(tr("zero_scale"))
         self.collection = (obj.users_collection or (context.collection,))[0].name
-        self.mirror, self.result = s.mirror_x, None
+        self.axes, self.result = mirror_axes(s), None
         self.cancelled, self.percent, self.status = False, 0, "p_start"
         self.log, self.proc = deque(maxlen=200), None
         self.folder = tempfile.mkdtemp(prefix="gquad_")
         try:
             deps = context.evaluated_depsgraph_get()
-            me, self.flipped = prepare_mesh(obj, deps, s.fix_normals, s.mirror_x)
+            me, self.flipped = prepare_mesh(obj, deps, s.fix_normals, self.axes)
             try:
                 self.restore, area = write_obj(me, self.matrix, os.path.join(self.folder, "in.obj"))
                 group = obj.vertex_groups.get(s.density_group) if s.density_group else None
@@ -376,12 +444,12 @@ class Job:
                     me, group.index, s.density_strength, os.path.join(self.folder, "density.txt"))
             finally:
                 bpy.data.meshes.remove(me)
-            target = max(20, s.target_quads / (2 if s.mirror_x else 1))
+            target = max(20, s.target_quads / 2 ** len(self.axes))
             guides = []
             if s.guides:
                 guides = read_guides(s.guides.all_objects)
                 guides = project_guides(guides, obj, deps, self.restore,
-                                        (area / target) ** 0.5, s.mirror_x)
+                                        (area / target) ** 0.5, self.axes)
             self.guide_count = len(guides)
             cmd = [engine, "--input", "in.obj", "--output", "out.obj",
                    "--target-quads", str(round(target)),
@@ -433,7 +501,7 @@ class Job:
         if ob:
             ob = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
         self.result = build_object(path, self.name + "_guided", self.restore,
-                                   self.matrix, coll, self.mirror, ob).name
+                                   self.matrix, coll, self.axes, ob).name
         return True
 
     def close(self):

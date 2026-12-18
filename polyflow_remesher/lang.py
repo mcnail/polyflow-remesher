@@ -17,13 +17,18 @@ TEXT = {
     "guides_tip": ("Visible curves and Grease Pencil objects in this collection are used as guides",
                    "이 컬렉션에서 보이는 커브와 그리스펜을 가이드로 씁니다"),
     "quads": ("Target Quads", "목표 쿼드 수"),
-    "quads_tip": ("Approximate goal. With mirroring this counts both sides",
-                  "대략적인 목표치입니다. 대칭을 켜면 양쪽을 합친 수입니다"),
-    "mirror": ("Mirror X", "X 대칭"),
-    "mirror_tip": ("Remesh only the +X side of the object origin and add a Mirror modifier. "
-                   "Guides can be drawn on either side",
-                   "오브젝트 원점 기준 +X 쪽만 리메시하고 Mirror 모디파이어를 붙입니다. "
+    "quads_tip": ("Approximate goal. With mirroring this counts all sides",
+                  "대략적인 목표치입니다. 대칭을 켜면 모든 쪽을 합친 수입니다"),
+    "mirror": ("Mirror", "대칭"),
+    "mirror_tip": ("Remesh only the positive side of the chosen axes and add a Mirror modifier. "
+                   "Guides can be drawn on any side",
+                   "고른 축의 + 쪽만 리메시하고 Mirror 모디파이어를 붙입니다. "
                    "가이드는 어느 쪽에 그려도 됩니다"),
+    "axes": ("Mirror Axes", "대칭 축"),
+    "axes_tip": ("Local axes of the target mesh, measured from its origin. "
+                 "Several can be on; with none the whole mesh is remeshed",
+                 "대상 메시의 로컬 축이며 원점이 기준입니다. "
+                 "여러 개를 함께 켤 수 있고, 모두 끄면 전체를 리메시합니다"),
     "normals": ("Fix Flipped Faces", "뒤집힌 면 자동 수정"),
     "normals_tip": ("Repairs only the copy sent to the engine. The original is not changed",
                     "엔진에 보내는 사본에서만 고칩니다. 원본은 바뀌지 않습니다"),
@@ -99,8 +104,8 @@ TEXT = {
                   "엔진 파일이 없습니다. 백신이 막았는지 확인하세요."),
     "unexpected": ("Unexpected error: {error}", "예상하지 못한 오류: {error}"),
     "no_faces": ("The mesh has no faces.", "면이 없는 메시입니다."),
-    "no_side": ("No faces on the +X side of the object origin. Move the origin to the mirror centre.",
-                "오브젝트 원점의 +X 쪽에 면이 없습니다. 원점을 대칭 중심에 맞춰 주세요."),
+    "no_side": ("No faces on the {side} side of the object origin. Move the origin to the mirror centre.",
+                "오브젝트 원점의 {side} 쪽에 면이 없습니다. 원점을 대칭 중심에 맞춰 주세요."),
     "bad_size": ("The mesh has zero size or invalid coordinates.", "메시 크기가 0이거나 좌표가 잘못되었습니다."),
     "zero_scale": ("The object scale contains a zero.", "오브젝트 스케일에 0이 있습니다."),
     "empty": ("The engine returned an empty result. Try another quad count or clean up the mesh.",

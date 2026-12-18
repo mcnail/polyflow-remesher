@@ -2,7 +2,7 @@
 import os
 
 import bpy
-from bpy.props import (BoolProperty, EnumProperty, FloatProperty, IntProperty,
+from bpy.props import (BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, IntProperty,
                        PointerProperty, StringProperty)
 from mathutils import Vector
 
@@ -48,7 +48,10 @@ class GQUAD_Settings(bpy.types.PropertyGroup):
     target_quads: IntProperty(
         name=tr("quads"), description=tr("quads_tip"),
         default=5000, min=50, soft_max=100000, max=2000000)
-    mirror_x: BoolProperty(name=tr("mirror"), description=tr("mirror_tip"), default=False)
+    mirror: BoolProperty(name=tr("mirror"), description=tr("mirror_tip"), default=False)
+    mirror_axes: BoolVectorProperty(
+        name=tr("axes"), description=tr("axes_tip"), size=3, subtype="XYZ",
+        default=(True, False, False))
     fix_normals: BoolProperty(name=tr("normals"), description=tr("normals_tip"), default=True)
     crease_angle: FloatProperty(
         name=tr("angle"), description=tr("angle_tip"), default=90.0, min=30.0, max=180.0)
@@ -451,8 +454,13 @@ class GQUAD_PT_panel(bpy.types.Panel):
         col = layout.column()
         col.use_property_split = True
         col.use_property_decorate = False
-        for p in ("target_quads", "adaptivity", "anisotropy", "mirror_x",
-                  "crease_angle", "fix_normals"):
+        for p in ("target_quads", "adaptivity", "anisotropy", "mirror"):
+            col.prop(s, p)
+        if s.mirror:
+            row = col.row(align=True, heading=tr("axes"))
+            for i, axis in enumerate("XYZ"):
+                row.prop(s, "mirror_axes", index=i, text=axis, toggle=True)
+        for p in ("crease_angle", "fix_normals"):
             col.prop(s, p)
         row = layout.row()
         row.scale_y = 1.5

@@ -64,10 +64,11 @@ Already have Grease Pencil strokes or curves? Select them and press **Convert St
 
 | Setting | Default | Effect |
 |---|---|---|
-| Target Quads | 5000 | Approximate number of quads. With mirroring it counts both sides |
+| Target Quads | 5000 | Approximate number of quads. With mirroring it counts all sides |
 | Adaptivity | 0.5 | More quads where the surface curves. 0 keeps the size even |
 | Stretch | 0 | Allows long quads along tubes and folds |
-| Mirror X | off | Remeshes the +X side of the object origin and adds a Mirror modifier |
+| Mirror | off | Remeshes only the positive side of the chosen axes and adds a Mirror modifier. The object origin is the mirror centre |
+| Mirror Axes | X | Shown when Mirror is on. Any mix of X, Y and Z; with none, the whole mesh is remeshed |
 | Keep Sharp Above | 90° | Corners sharper than this keep an edge. Lower it for hard-surface models |
 | Fix Flipped Faces | on | Repairs flipped faces in the copy that goes to the engine |
 | Painted Density × | 4 | Quads per area in fully painted spots, compared with unpainted ones |
