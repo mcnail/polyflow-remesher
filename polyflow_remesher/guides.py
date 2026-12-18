@@ -31,17 +31,25 @@ def find_object(collection):
     return None
 
 
+def update_names(*blocks):
+    """Give data made by an earlier version (Guided Quad) the current name."""
+    for block in blocks:
+        if block and block.library is None and block.name.startswith("Quad Guide"):
+            block.name = block.name.replace("Quad Guide", "Polyflow Guide", 1)
+
+
 def ensure_object(collection):
     ob = find_object(collection)
     if ob:
+        update_names(ob, ob.data, *ob.data.materials)
         return ob
-    data = bpy.data.curves.new("Quad Guide Curves", "CURVE")
+    data = bpy.data.curves.new("Polyflow Guide Curves", "CURVE")
     data.dimensions = "3D"
-    for name, colour in zip(("Quad Guide Flow", "Quad Guide Edge"), COLORS):
+    for name, colour in zip(("Polyflow Guide Flow", "Polyflow Guide Edge"), COLORS):
         mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
         mat.diffuse_color = colour
         data.materials.append(mat)
-    ob = bpy.data.objects.new("Quad Guide Curves", data)
+    ob = bpy.data.objects.new("Polyflow Guide Curves", data)
     ob[TAG] = True
     ob.hide_render = True
     collection.objects.link(ob)

@@ -30,7 +30,7 @@ The interface is in English and Korean. Change it in the add-on's preferences.
 3. If some areas need more quads, press **Paint Density** and paint them.
 4. Set **Target Quads** and press **Remesh**.
 
-The result is a new object named `<name>_guided`. The original is not changed.
+The result is a new object named `<name>_remesh`. The original is not changed.
 
 ### Flow and edge guides
 

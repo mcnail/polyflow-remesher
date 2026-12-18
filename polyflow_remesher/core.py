@@ -500,7 +500,7 @@ class Job:
         ob = bpy.data.objects.get(self.source)
         if ob:
             ob = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
-        self.result = build_object(path, self.name + "_guided", self.restore,
+        self.result = build_object(path, self.name + "_remesh", self.restore,
                                    self.matrix, coll, self.axes, ob).name
         return True
 

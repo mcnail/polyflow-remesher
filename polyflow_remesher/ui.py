@@ -32,7 +32,8 @@ def redraw(context):
 def guide_collection(context):
     s = context.scene.gquad
     if s.guides is None:
-        s.guides = bpy.data.collections.new("Quad Guides")
+        s.guides = bpy.data.collections.new("Polyflow Guides")
+    guides.update_names(s.guides)
     if s.guides not in context.scene.collection.children_recursive:
         context.scene.collection.children.link(s.guides)
     return s.guides
@@ -258,8 +259,8 @@ class GQUAD_OT_paint_density(bpy.types.Operator):
         stop_editor(context)  # or it would keep the left mouse button
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
-        group = ob.vertex_groups.get(s.density_group) or ob.vertex_groups.get("Quad Density") \
-            or ob.vertex_groups.new(name="Quad Density")
+        group = ob.vertex_groups.get(s.density_group) or ob.vertex_groups.get("Polyflow Density") \
+            or ob.vertex_groups.get("Quad Density") or ob.vertex_groups.new(name="Polyflow Density")
         s.density_group = group.name
         ob.vertex_groups.active_index = group.index
         for o in context.selected_objects:

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "polyflow_remesher"
-version = "0.6.0"
+version = "0.6.1"
 name = "polyflow-remesher"
 tagline = "Quad remesh with Bezier flow guides and painted density"
 maintainer = "polyflow"
