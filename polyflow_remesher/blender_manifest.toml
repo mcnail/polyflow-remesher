@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+id = "polyflow_remesher"
+version = "0.5.1"
+name = "polyflow-remesher"
+tagline = "Quad remesh with Bezier flow guides and painted density"
+maintainer = "polyflow"
+website = "https://github.com/mcnail/polyflow-remesher"
+type = "add-on"
+tags = ["Mesh", "Modeling"]
+blender_version_min = "4.3.0"
+license = ["SPDX:GPL-3.0-or-later"]
+platforms = ["windows-x64"]
+
+[permissions]
+files = "Exchange temporary files with the bundled remeshing engine"
