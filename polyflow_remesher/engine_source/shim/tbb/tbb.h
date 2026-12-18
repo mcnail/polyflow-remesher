@@ -1,4 +1,4 @@
-// Minimal stand-in for the few TBB features used by Instant Meshes (std::thread based).
+// Minimal stand-in for the few TBB features used by the engine (std::thread based).
 #pragma once
 #include <algorithm>
 #include <atomic>
