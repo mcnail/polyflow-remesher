@@ -52,6 +52,10 @@ TEXT = {
     "paint_tip": ("Enter Weight Paint to mark where quads should be denser",
                   "웨이트 페인트로 들어가 쿼드를 촘촘하게 할 곳을 칠합니다"),
     # operators and panel
+    "new": ("New", "새로 만들기"),
+    "new_guides": ("New Guide Collection", "새 가이드 컬렉션"),
+    "new_guides_tip": ("Make an empty guide collection and use it. The current guides stay in their own collection",
+                       "빈 가이드 컬렉션을 만들어 연결합니다. 지금 쓰던 가이드는 원래 컬렉션에 그대로 남습니다"),
     "edit": ("Draw / Edit Guides", "가이드 그리기 · 편집"),
     "edit_tip": ("Draw lines on the mesh. Each one becomes a Bezier curve whose points you can drag; "
                  "choose flow or edge afterwards",

@@ -241,6 +241,25 @@ class GQUAD_OT_edit_guides(bpy.types.Operator):
             editor.tool = name
 
 
+class GQUAD_OT_new_guides(bpy.types.Operator):
+    bl_idname = "gquad.new_guides"
+    bl_label = tr("new_guides")
+    bl_description = tr("new_guides_tip")
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _job is None and guides.editor is None
+
+    def execute(self, context):
+        s = context.scene.gquad
+        s.guides = None
+        guides.ensure_object(guide_collection(context))
+        s.show_guides = True
+        redraw(context)
+        return {"FINISHED"}
+
+
 class GQUAD_OT_paint_density(bpy.types.Operator):
     bl_idname = "gquad.paint_density"
     bl_label = tr("paint")
@@ -431,7 +450,9 @@ class GQUAD_PT_panel(bpy.types.Panel):
 
         box = layout.box()
         box.label(text=tr("guide_box"), icon="GREASEPENCIL")
-        box.prop(s, "guides", text="")
+        row = box.row(align=True)
+        row.prop(s, "guides", text="")
+        row.operator("gquad.new_guides", text="" if s.guides else tr("new"), icon="ADD")
         row = box.row()
         row.scale_y = 1.4
         row.operator("gquad.edit_guides", icon="CURVE_BEZCURVE", depress=guides.editor is not None)
@@ -470,7 +491,7 @@ class GQUAD_PT_panel(bpy.types.Panel):
             layout.label(text=_message)
 
 
-classes = (GQUAD_Settings, GQUAD_OT_edit_guides, GQUAD_OT_paint_density, GQUAD_OT_import_guides,
+classes = (GQUAD_Settings, GQUAD_OT_edit_guides, GQUAD_OT_new_guides, GQUAD_OT_paint_density, GQUAD_OT_import_guides,
            GQUAD_OT_remesh,
            GQUAD_OT_cancel, GQUAD_PT_panel)
 
