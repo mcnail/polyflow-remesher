@@ -4,12 +4,12 @@
 
 A quad remesher for Blender. Draw the flow on the mesh as editable Bezier curves, paint where you need more quads, and remesh.
 
-| No guides | Flow guides around the eyes | Guides + painted density |
+| No guides | Flow and edge guides | Guides + painted density |
 |---|---|---|
-| ![Result without guides](docs/images/head-none.png) | ![Quads follow the rings around the eyes](docs/images/head-flow.png) | ![Denser quads in the painted eye area](docs/images/head-density.png) |
-| 3,860 faces | 3,843 faces | 3,841 faces |
+| ![Result without guides](docs/images/head-none.webp) | ![Quads follow the lines around the eyes, nose and mouth](docs/images/head-edge.webp) | ![Denser quads in the painted face](docs/images/head-density.webp) |
+| 7,203 faces | 7,365 faces | 7,383 faces |
 
-Same target (4,200 quads) in all three. Blue lines are guides, the red tint is the painted density.
+Remeshed from a panther bust with 572,960 faces, with the same target (8,000 quads) in all three. Blue lines are flow guides, red lines are edge guides, the red tint is the painted density.
 
 ## Install
 
@@ -36,7 +36,7 @@ The result is a new object named `<name>_guided`. The original is not changed.
 
 | No guide | Flow (`F`) | Edge (`E`) |
 |---|---|---|
-| ![No guide](docs/images/dome-none.png) | ![Flow guide](docs/images/dome-flow.png) | ![Edge guide](docs/images/dome-edge.png) |
+| ![No guide](docs/images/dome-none.webp) | ![Flow guide](docs/images/dome-flow.webp) | ![Edge guide](docs/images/dome-edge.webp) |
 | | Quads run in the direction of the line | An edge loop also sits on the line |
 
 Use flow for muscles, folds and eye or mouth rings. Use edge where the position matters: panel lines, hard corners, material borders.
@@ -76,7 +76,8 @@ Already have Grease Pencil strokes or curves? Select them and press **Convert St
 
 - The number of quads can be about 10% off the target.
 - A few triangles or pentagons can remain.
-- With a low target, very thin parts can become ragged and the corners of open borders can be cut off.
+- Parts thinner than a quad, such as whiskers, are dropped. Keep them as a separate object.
+- With a low target, thin parts can become ragged and the corners of open borders can be cut off.
 - In small painted areas the density can stay below the chosen factor.
 
 ## Build
