@@ -2,6 +2,7 @@
 import os
 
 import bpy
+import numpy as np
 from bpy.props import (BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty, IntProperty,
                        PointerProperty, StringProperty)
 from mathutils import Vector
@@ -10,7 +11,8 @@ from . import core, guides
 from .lang import tr
 
 _job = None       # the running core.Job
-_message = ""     # last result or error, shown in the panel
+_message = ""     # last result or error, shown in the panel; "!" starts a warning line
+_shared = (None, 0)  # mesh checked last, and its edges with three or more faces
 GUIDE_TYPES = (
     ("FLOW", tr("flow"), tr("flow_tip")),
     ("EDGE", tr("edge"), tr("edge_tip")))
@@ -54,6 +56,7 @@ class GQUAD_Settings(bpy.types.PropertyGroup):
         name=tr("axes"), description=tr("axes_tip"), size=3, subtype="XYZ",
         default=(True, False, False))
     fix_normals: BoolProperty(name=tr("normals"), description=tr("normals_tip"), default=True)
+    repair: BoolProperty(name=tr("repair"), description=tr("repair_tip"), default=True)
     crease_angle: FloatProperty(
         name=tr("angle"), description=tr("angle_tip"), default=90.0, min=30.0, max=180.0)
     adaptivity: FloatProperty(
@@ -64,6 +67,16 @@ class GQUAD_Settings(bpy.types.PropertyGroup):
     density_strength: FloatProperty(
         name=tr("strength"), description=tr("strength_tip"), default=4.0, min=1.0, max=20.0)
 
+
+
+def shared_edges(ob):
+    """Edges of the target with three or more faces; checked again when the mesh changes."""
+    global _shared
+    me = ob.data
+    key = (me.as_pointer(), len(me.vertices), len(me.edges), len(me.polygons))
+    if _shared[0] != key:
+        _shared = (key, int((core.edge_use(me) > 2).sum()))
+    return _shared[1]
 
 
 def pick_source(operator, context):
@@ -338,6 +351,44 @@ class GQUAD_OT_import_guides(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class GQUAD_OT_show_shared(bpy.types.Operator):
+    bl_idname = "gquad.show_shared"
+    bl_label = tr("show_shared")
+    bl_description = tr("show_shared_tip")
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return not busy() and context.mode in MODES
+
+    def execute(self, context):
+        ob = pick_source(self, context)
+        if ob is None:
+            return {"CANCELLED"}
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        me = ob.data
+        shared = core.edge_use(me) > 2
+        if not shared.any():
+            self.report({"INFO"}, tr("shared_none"))
+            return {"CANCELLED"}
+        ev = np.empty(len(me.edges) * 2, np.int32)
+        me.edges.foreach_get("vertices", ev)
+        verts = np.zeros(len(me.vertices), bool)
+        verts[ev.reshape(-1, 2)[shared].ravel()] = True
+        me.polygons.foreach_set("select", np.zeros(len(me.polygons), bool))
+        me.edges.foreach_set("select", shared)
+        me.vertices.foreach_set("select", verts)
+        for o in context.selected_objects:
+            o.select_set(False)
+        ob.select_set(True)
+        context.view_layer.objects.active = ob
+        context.tool_settings.mesh_select_mode = (False, True, False)
+        bpy.ops.object.mode_set(mode="EDIT")
+        self.report({"INFO"}, tr("shared", count=int(shared.sum())))
+        return {"FINISHED"}
+
+
 class GQUAD_OT_remesh(bpy.types.Operator):
     bl_idname = "gquad.remesh"
     bl_label = tr("run")
@@ -393,12 +444,21 @@ class GQUAD_OT_remesh(bpy.types.Operator):
         text = tr("done", faces=len(made.data.polygons), guides=_job.guide_count)
         if _job.flipped:
             text += tr("fixed")
+        lines = [text]
+        if _job.notes["repaired"]:
+            lines.append(tr("repaired"))
+        elif _job.notes["shared"] and _job.notes["open"] and context.scene.gquad.repair:
+            lines.append("!" + tr("not_repaired"))
+        if _job.holes:
+            lines.append("!" + tr("holes", count=_job.holes))
+            if _job.notes["shared"] and not context.scene.gquad.repair:
+                lines.append("!" + tr("holes_hint"))
         for o in context.selected_objects:
             o.select_set(False)
         made.select_set(True)
         context.view_layer.objects.active = made
-        self._finish(context, text)
-        self.report({"INFO"}, text)
+        self._finish(context, "\n".join(lines))
+        self.report({"WARNING" if _holes(lines) else "INFO"}, " / ".join(l.lstrip("!") for l in lines))
         return {"FINISHED"}
 
     def cancel(self, context):  # file load or window close while running
@@ -418,6 +478,10 @@ class GQUAD_OT_remesh(bpy.types.Operator):
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None
         redraw(context)
+
+
+def _holes(lines):
+    return any(l.startswith("!") for l in lines)
 
 
 class GQUAD_OT_cancel(bpy.types.Operator):
@@ -447,6 +511,14 @@ class GQUAD_PT_panel(bpy.types.Panel):
             layout.operator("gquad.cancel", icon="X")
             return
         layout.prop(s, "source")
+        count = shared_edges(s.source) if s.source and context.mode == "OBJECT" else 0
+        if count:
+            col = layout.column(align=True)
+            col.label(text=tr("shared", count=count), icon="ERROR")
+            col.label(text=tr("will_repair" if s.repair else "holes_likely"), icon="BLANK1")
+            row = col.row(align=True)
+            row.prop(s, "repair", toggle=True)
+            row.operator("gquad.show_shared", icon="RESTRICT_SELECT_OFF")
 
         box = layout.box()
         box.label(text=tr("guide_box"), icon="GREASEPENCIL")
@@ -487,12 +559,13 @@ class GQUAD_PT_panel(bpy.types.Panel):
         row = layout.row()
         row.scale_y = 1.5
         row.operator("gquad.remesh", icon="MOD_REMESH")
-        if _message:
-            layout.label(text=_message)
+        for line in _message.split("\n") if _message else ():
+            warn = line.startswith("!")
+            layout.label(text=line[warn:], icon="ERROR" if warn else "NONE")
 
 
 classes = (GQUAD_Settings, GQUAD_OT_edit_guides, GQUAD_OT_new_guides, GQUAD_OT_paint_density, GQUAD_OT_import_guides,
-           GQUAD_OT_remesh,
+           GQUAD_OT_show_shared, GQUAD_OT_remesh,
            GQUAD_OT_cancel, GQUAD_PT_panel)
 
 

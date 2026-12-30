@@ -48,16 +48,142 @@ def mirror_axes(s):
     return [a for a in range(3) if s.mirror and s.mirror_axes[a]]
 
 
-def prepare_mesh(obj, depsgraph, fix_normals, axes):
-    """Return (temporary mesh in local space, number of flipped edges repaired).
+def edge_use(me):
+    """How many faces meet at every edge."""
+    le = np.empty(len(me.loops), np.int32)
+    me.loops.foreach_get("edge_index", le)
+    return np.bincount(le, minlength=len(me.edges))
 
-    Only the positive side of every mirrored axis is kept.
+
+def _labels(count, pairs):
+    """Label of the connected group of every item, given linked pairs."""
+    label = np.arange(count)
+    while len(pairs):
+        a, b = label[pairs[:, 0]], label[pairs[:, 1]]
+        if (a == b).all():
+            break
+        np.minimum.at(label, np.maximum(a, b), np.minimum(a, b))
+        while True:  # shorten the chains just made
+            shorter = label[label]
+            if (shorter == label).all():
+                break
+            label = shorter
+    return label
+
+
+def open_loops(me, axes=()):
+    """Number of separate open borders, not counting the mirror planes."""
+    _, le, ev = _loop_arrays(me)
+    border = ev[np.bincount(le, minlength=len(ev)) == 1]
+    if axes and len(border):
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        co = np.abs(co.reshape(-1, 3))
+        tol = 1e-5 * float(co.max())
+        seam = np.zeros(len(border), bool)
+        for a in axes:
+            seam |= (co[border[:, 0], a] <= tol) & (co[border[:, 1], a] <= tol)
+        border = border[~seam]
+    if not len(border):
+        return 0
+    ids, pairs = np.unique(border, return_inverse=True)
+    return len(np.unique(_labels(len(ids), pairs.reshape(-1, 2))))
+
+
+def _drop_shells(me):
+    """Remove specks and enclosed cavities left by the voxel rebuild."""
+    _, _, ev = _loop_arrays(me)
+    label = _labels(len(me.vertices), ev)
+    me.calc_loop_triangles()
+    tri = np.empty(len(me.loop_triangles) * 3, np.int32)
+    me.loop_triangles.foreach_get("vertices", tri)
+    tri = tri.reshape(-1, 3)
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3).astype(np.float64)
+    co -= co.mean(0)
+    a, b, c = co[tri[:, 0]], co[tri[:, 1]], co[tri[:, 2]]
+    n = len(me.vertices)
+    volume = np.bincount(label[tri[:, 0]], np.einsum("ij,ij->i", a, np.cross(b, c)), n)
+    faces = np.bincount(label[tri[:, 0]], minlength=n)
+    keep = (volume > 0) & (faces >= 100)
+    if not keep.any():
+        keep[faces.argmax()] = True
+    drop = ~keep[label]
+    if not drop.any():
+        return
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.flatnonzero(drop)], context="VERTS")
+    bm.to_mesh(me)
+    bm.free()
+
+
+def rebuild(me, obj, target_quads, with_groups):
+    """Return a closed voxel copy of `me`, or None when that gave nothing.
+
+    Voxels are about an eighth of a quad, so only detail the result could not
+    show anyway is lost. Vertex groups are carried over from `obj`.
+    """
+    area = np.empty(len(me.polygons), np.float32)
+    me.polygons.foreach_get("area", area)
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    size = float((co.max(0) - co.min(0)).max())
+    if not np.isfinite(size) or size <= 0:
+        return None
+    voxel = max((float(area.sum()) / max(target_quads, 1)) ** 0.5 / 8, size / 600)
+    tmp = bpy.data.objects.new("polyflow temp", me)
+    scene = bpy.context.scene
+    try:
+        tmp.matrix_world = obj.matrix_world
+        scene.collection.objects.link(tmp)
+        mod = tmp.modifiers.new("Voxel", "REMESH")
+        mod.mode, mod.voxel_size, mod.adaptivity = "VOXEL", voxel, 0.0
+        if with_groups:
+            for g in obj.vertex_groups:
+                tmp.vertex_groups.new(name=g.name)
+            mod = tmp.modifiers.new("Groups", "DATA_TRANSFER")
+            mod.object, mod.use_vert_data = obj, True
+            mod.data_types_verts = {"VGROUP_WEIGHTS"}
+            mod.vert_mapping = "POLYINTERP_NEAREST"
+            mod.layers_vgroup_select_src, mod.layers_vgroup_select_dst = "ALL", "NAME"
+        deps = bpy.context.evaluated_depsgraph_get()
+        new = bpy.data.meshes.new_from_object(
+            tmp.evaluated_get(deps), preserve_all_data_layers=True, depsgraph=deps)
+    finally:
+        bpy.data.objects.remove(tmp)
+    if not new.polygons:
+        bpy.data.meshes.remove(new)
+        return None
+    _drop_shells(new)
+    return new
+
+
+def prepare_mesh(obj, depsgraph, fix_normals, axes, repair_quads=0, with_groups=False):
+    """Return (temporary mesh in local space, number of flipped edges repaired, notes).
+
+    Only the positive side of every mirrored axis is kept. `repair_quads` is the
+    quad target used to size the voxel rebuild of a mesh the engine cannot
+    follow; 0 leaves the mesh as it is. The notes are `shared` (edges with three
+    or more faces), `repaired` and `open` (the mesh has too many open borders
+    to rebuild).
     """
     me = bpy.data.meshes.new_from_object(
         obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
     try:
         if not me.polygons:
             raise LinkError(tr("no_faces"))
+        use = edge_use(me)
+        notes = {"shared": int((use > 2).sum()), "repaired": False,
+                 "open": int((use == 1).sum()) > 0.002 * len(use)}
+        if notes["shared"] and repair_quads and not notes["open"]:
+            new = rebuild(me, obj, repair_quads, with_groups)
+            if new:
+                bpy.data.meshes.remove(me)
+                me, notes["repaired"] = new, True
         flipped = count_flipped_edges(me) if fix_normals else 0
         if flipped or axes:
             bm = bmesh.new()
@@ -79,7 +205,7 @@ def prepare_mesh(obj, depsgraph, fix_normals, axes):
                     raise LinkError(tr("no_side", side=" ".join("+" + "XYZ"[a] for a in axes)))
             bm.to_mesh(me)
             bm.free()
-        return me, flipped
+        return me, flipped, notes
     except Exception:
         bpy.data.meshes.remove(me)
         raise
@@ -436,10 +562,14 @@ class Job:
         self.folder = tempfile.mkdtemp(prefix="gquad_")
         try:
             deps = context.evaluated_depsgraph_get()
-            me, self.flipped = prepare_mesh(obj, deps, s.fix_normals, self.axes)
+            group = obj.vertex_groups.get(s.density_group) if s.density_group else None
+            me, self.flipped, self.notes = prepare_mesh(
+                obj, deps, s.fix_normals, self.axes,
+                s.target_quads if s.repair else 0, group is not None)
+            self.holes = 0
             try:
+                self.open = open_loops(me, self.axes)
                 self.restore, area = write_obj(me, self.matrix, os.path.join(self.folder, "in.obj"))
-                group = obj.vertex_groups.get(s.density_group) if s.density_group else None
                 density = group is not None and write_density(
                     me, group.index, s.density_strength, os.path.join(self.folder, "density.txt"))
             finally:
@@ -500,8 +630,10 @@ class Job:
         ob = bpy.data.objects.get(self.source)
         if ob:
             ob = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
-        self.result = build_object(path, self.name + "_remesh", self.restore,
-                                   self.matrix, coll, self.axes, ob).name
+        made = build_object(path, self.name + "_remesh", self.restore,
+                            self.matrix, coll, self.axes, ob)
+        self.holes = max(0, open_loops(made.data, self.axes) - self.open)
+        self.result = made.name
         return True
 
     def close(self):
